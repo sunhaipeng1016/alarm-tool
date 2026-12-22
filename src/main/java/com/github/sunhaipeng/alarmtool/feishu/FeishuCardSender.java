@@ -1,6 +1,8 @@
 package com.github.sunhaipeng.alarmtool.feishu;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.github.sunhaipeng.alarmtool.config.AlarmConfig;
 import com.github.sunhaipeng.alarmtool.core.AlarmSender;
 import com.github.sunhaipeng.alarmtool.feishu.model.CardMessage;
@@ -11,13 +13,12 @@ import com.lark.oapi.service.im.v1.model.CreateMessageResp;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 飞书卡片消息发送器，基于 Lark SDK 发送交互式卡片消息。
- * 卡片布局：固定字段 2 列 grid + 通栏，可选条件展示堆栈/自定义/链路模块。
+ * 飞书卡片消息发送器，基于 Lark SDK 发送交互式卡片消息（卡片 1.0 结构）。
+ * 卡片布局：carmine 标题 + Markdown 分块 + Note 时间/主机 + 可折叠堆栈面板。
  *
  * @author sunhaipeng
  */
@@ -25,7 +26,11 @@ public class FeishuCardSender implements AlarmSender {
 
     private static final Logger logger = LoggerFactory.getLogger(FeishuCardSender.class);
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private static final String CARD_TITLE = "系统异常报警通知";
+
+    private final ObjectMapper objectMapper = new ObjectMapper()
+            .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .setSerializationInclusion(JsonInclude.Include.NON_NULL);
     private final Client client;
     private final String receiveIdType;
     private final String msgType;
@@ -40,42 +45,8 @@ public class FeishuCardSender implements AlarmSender {
 
     @Override
     public void send(Map<String, String> values) throws Exception {
-        CardMessage cardMessage = getCardMessageTemplate();
-
-        List<Object> elements = cardMessage.getCard().getBody().getElements();
-
-        elements.add(buildTwoColumnSet(
-                buildInfoTile("异常类型", "${exception_type}", "purple"),
-                buildInfoTile("报警级别", "${alarm_level}", "carmine")));
-
-        elements.add(buildDivider());
-
-        elements.add(buildTwoColumnSet(
-                buildInfoTile("发生时间", "${occurrence_time}", "orange"),
-                buildInfoTile("主机名称", "${host_name}", "carmine")));
-
-        elements.add(buildDivider());
-
-        elements.add(buildSingleColumnSet(
-                buildInfoTile("错误信息", "${error_info}", "carmine")));
-
-        if (values.get("stack_info") != null) {
-            elements.add(buildDivider());
-            elements.add(buildStackInfoColumnSet());
-        }
-        if (values.get("message") != null) {
-            elements.add(buildDivider());
-            elements.add(buildSingleColumnSet(
-                    buildInfoTile("自定义消息", "${message}", "carmine")));
-        }
-        if (values.get("zipkin_url") != null) {
-            elements.add(buildDivider());
-            elements.add(buildSingleColumnSet(
-                    buildInfoTile("链路查看", "${zipkin_url}", "orange")));
-        }
-
-        String content = TemplateReplacer.replacePlaceholders(
-                objectMapper.writeValueAsString(cardMessage.getCard()), values);
+        CardMessage cardMessage = buildCard(values);
+        String content = objectMapper.writeValueAsString(cardMessage.getCard());
 
         CreateMessageReq req = CreateMessageReq.newBuilder()
                 .receiveIdType(receiveIdType)
@@ -93,98 +64,94 @@ public class FeishuCardSender implements AlarmSender {
                     resp.getCode(), resp.getMsg(), resp.getRequestId());
             throw new RuntimeException("Feishu API error: code=" + resp.getCode() + ", msg=" + resp.getMsg());
         }
+
+        logger.info("Feishu card message sent successfully. reqId:{}", resp.getRequestId());
     }
 
     @Override
     public CardMessage getCardMessageTemplate() {
         CardMessage cardMessage = new CardMessage();
 
-        CardMessage.Card card = new CardMessage.Card();
-
         CardMessage.Header header = new CardMessage.Header();
-        header.setTemplate("red");
-        header.setTitle(new CardMessage.Title("系统异常报警通知"));
-        header.setIcon(new CardMessage.Icon());
-        header.getIcon().setToken("alarm_outlined");
-        card.setHeader(header);
+        header.setTemplate("carmine");
+        header.setTitle(new CardMessage.Title(CARD_TITLE));
 
-        card.setBody(new CardMessage.Body());
-
-        cardMessage.setCard(card);
+        cardMessage.getCard().setHeader(header);
         return cardMessage;
     }
 
-    private CardMessage.Column buildInfoTile(String title, String value, String titleColor) {
-        CardMessage.Column column = new CardMessage.Column();
+    private CardMessage buildCard(Map<String, String> values) {
+        CardMessage cardMessage = getCardMessageTemplate();
+        List<Object> elements = cardMessage.getCard().getElements();
 
-        CardMessage.MarkdownElement titleElement = new CardMessage.MarkdownElement();
-        titleElement.setContent("**<font color='" + titleColor + "'>【" + title + "】</font>**");
+        String message = values.get("message");
+        if (isNotBlank(message)) {
+            elements.add(new CardMessage.Markdown(message.trim()));
+            elements.add(new CardMessage.Hr());
+        }
 
-        CardMessage.MarkdownElement valueElement = new CardMessage.MarkdownElement();
-        valueElement.setContent(value);
+        String exceptionType = values.get("exception_type");
+        String alarmLevel = values.get("alarm_level");
+        String errorInfo = values.get("error_info");
+        StringBuilder sb = new StringBuilder();
+        appendField(sb, "异常类型", exceptionType);
+        appendField(sb, "报警级别", alarmLevel);
+        appendField(sb, "错误信息", errorInfo);
+        if (sb.length() > 0) {
+            elements.add(new CardMessage.Markdown(sb.toString()));
+            elements.add(new CardMessage.Hr());
+        }
 
-        column.getElements().add(titleElement);
-        column.getElements().add(valueElement);
-        return column;
+        CardMessage.Note note = new CardMessage.Note();
+        String occurrenceTime = values.get("occurrence_time");
+        String hostName = values.get("host_name");
+        String zipkinUrl = values.get("zipkin_url");
+        if (isNotBlank(occurrenceTime)) {
+            note.getElements().add(new CardMessage.PlainText("发生时间  " + occurrenceTime));
+        }
+        if (isNotBlank(hostName)) {
+            note.getElements().add(new CardMessage.PlainText("主机名  " + hostName));
+        }
+        if (isNotBlank(zipkinUrl)) {
+            note.getElements().add(new CardMessage.PlainText("链路地址  " + zipkinUrl));
+        }
+        if (!note.getElements().isEmpty()) {
+            elements.add(note);
+        }
+
+        String stackInfo = values.get("stack_info");
+        if (isNotBlank(stackInfo)) {
+            elements.add(new CardMessage.Hr());
+            elements.add(buildStackPanel(stackInfo));
+        }
+
+        return cardMessage;
     }
 
-    private CardMessage.MarkdownElement buildDivider() {
-        CardMessage.MarkdownElement divider = new CardMessage.MarkdownElement();
-        divider.setContent("<hr>");
-        return divider;
+    private void appendField(StringBuilder sb, String label, String value) {
+        if (!isNotBlank(value)) {
+            return;
+        }
+        if (sb.length() > 0) {
+            sb.append("\n\n");
+        }
+        sb.append("**").append(label).append("**\n").append(value);
     }
 
-    private CardMessage.ColumnSet buildTwoColumnSet(CardMessage.Column left, CardMessage.Column right) {
-        CardMessage.ColumnSet cs = new CardMessage.ColumnSet();
-        cs.getColumns().add(left);
-        cs.getColumns().add(right);
-        return cs;
+    private CardMessage.CollapsiblePanel buildStackPanel(String stackInfo) {
+        CardMessage.CollapsiblePanel panel = new CardMessage.CollapsiblePanel();
+
+        CardMessage.PanelHeader header = new CardMessage.PanelHeader();
+        header.setTitle(new CardMessage.Title("堆栈信息"));
+        header.setIcon(new CardMessage.PanelIcon("down-small-ccm_outlined"));
+        panel.setHeader(header);
+
+        panel.getElements().add(new CardMessage.Markdown("```\n" + stackInfo + "\n```"));
+
+        return panel;
     }
 
-    private CardMessage.ColumnSet buildSingleColumnSet(CardMessage.Column col) {
-        CardMessage.ColumnSet cs = new CardMessage.ColumnSet();
-        cs.getColumns().add(col);
-        return cs;
-    }
-
-    private CardMessage.ColumnSet buildStackInfoColumnSet() {
-        CardMessage.Column column = new CardMessage.Column();
-
-        CardMessage.MarkdownElement titleElement = new CardMessage.MarkdownElement();
-        titleElement.setContent("**<font color='orange'>【堆栈信息】</font>**");
-        column.getElements().add(titleElement);
-
-        CardMessage.MarkdownElement collapsiblePanel = new CardMessage.MarkdownElement();
-        collapsiblePanel.setTag("collapsible_panel");
-        collapsiblePanel.setExpanded(false);
-
-        CardMessage.MarkdownElementHeader panelHeader = new CardMessage.MarkdownElementHeader();
-        CardMessage.Title panelTitle = new CardMessage.Title();
-        panelTitle.setTag("plain_text");
-        panelTitle.setContent("堆栈信息");
-        panelHeader.setTitle(panelTitle);
-        panelHeader.setVerticalAlign("center");
-        panelHeader.setIconExpandedAngle(-180);
-        panelHeader.setIconPosition("right");
-
-        CardMessage.MarkdownElementIcon panelIcon = new CardMessage.MarkdownElementIcon();
-        panelIcon.setTag("standard_icon");
-        panelIcon.setToken("down-small-ccm_outlined");
-        panelIcon.setSize("16px 16px");
-        panelHeader.setIcon(panelIcon);
-        collapsiblePanel.setHeader(panelHeader);
-
-        List<CardMessage.MarkdownElementColumn> panelElements = new ArrayList<>();
-        CardMessage.MarkdownElementColumn colContent = new CardMessage.MarkdownElementColumn();
-        colContent.setTag("markdown");
-        colContent.setContent("${stack_info}");
-        panelElements.add(colContent);
-        collapsiblePanel.setElements(panelElements);
-
-        column.getElements().add(collapsiblePanel);
-
-        CardMessage.ColumnSet cs = new CardMessage.ColumnSet();
-        cs.getColumns().add(column);
-        return cs;
+    private boolean isNotBlank(String s) {
+        return s != null && !s.trim().isEmpty();
     }
 }
