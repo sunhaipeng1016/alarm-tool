@@ -28,9 +28,9 @@ public enum AlarmLevel {
         return description;
     }
 
-    /** 返回 "数字+描述" 组合，如 "3高" */
+    /** 返回告警级别描述，如 "高" */
     public String getLevelWithDescription() {
-        return level + description;
+        return description;
     }
 
     @Override

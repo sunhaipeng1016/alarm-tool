@@ -13,7 +13,7 @@ public interface AlarmSender {
 
     /**
      * 发送告警消息。
-     * values 中可包含的 key：exception_type、alarm_level、occurrence_time、
+     * values 中可包含的 key：exception_type、alarm_level、alarm_level_code、occurrence_time、
      * host_name、error_info、stack_info（可选）、message（可选）、zipkin_url（可选）
      */
     void send(Map<String, String> values) throws Exception;

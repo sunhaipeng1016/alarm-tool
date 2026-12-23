@@ -30,7 +30,8 @@ class FeishuCardLiveSendTest {
 
         Map<String, String> values = new HashMap<>();
         values.put("exception_type", "UmeRPCException");
-        values.put("alarm_level", "P3 一般报警");
+        values.put("alarm_level", "高");
+        values.put("alarm_level_code", "3");
         values.put("occurrence_time", "2026-11-09 14:30:20");
         values.put("host_name", "ms-service-job-b48c548cf-9bn22");
         values.put("error_info", "Read timed out");

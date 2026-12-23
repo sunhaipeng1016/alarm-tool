@@ -82,6 +82,7 @@ public class FeishuCardSender implements AlarmSender {
 
     private CardMessage buildCard(Map<String, String> values) {
         CardMessage cardMessage = getCardMessageTemplate();
+        cardMessage.getCard().getHeader().setTemplate(resolveHeaderTemplate(values));
         List<Object> elements = cardMessage.getCard().getElements();
 
         String message = values.get("message");
@@ -126,6 +127,38 @@ public class FeishuCardSender implements AlarmSender {
         }
 
         return cardMessage;
+    }
+
+    private String resolveHeaderTemplate(Map<String, String> values) {
+        String code = values.get("alarm_level_code");
+        if (code != null) {
+            switch (code) {
+                case "1":
+                    return "blue";
+                case "2":
+                    return "yellow";
+                case "3":
+                    return "orange";
+                case "4":
+                    return "red";
+                default:
+                    break;
+            }
+        }
+        String level = values.get("alarm_level");
+        if ("低".equals(level)) {
+            return "blue";
+        }
+        if ("中".equals(level)) {
+            return "yellow";
+        }
+        if ("高".equals(level)) {
+            return "orange";
+        }
+        if ("严重".equals(level)) {
+            return "red";
+        }
+        return "carmine";
     }
 
     private void appendField(StringBuilder sb, String label, String value) {

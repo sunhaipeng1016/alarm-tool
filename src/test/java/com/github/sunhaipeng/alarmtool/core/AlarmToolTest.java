@@ -38,7 +38,7 @@ class AlarmToolTest {
     void testAlarmLevelEnum() {
         assertEquals(1, AlarmLevel.LOW.getLevel());
         assertEquals("低", AlarmLevel.LOW.getDescription());
-        assertEquals("1低", AlarmLevel.LOW.getLevelWithDescription());
+        assertEquals("低", AlarmLevel.LOW.getLevelWithDescription());
         assertEquals(4, AlarmLevel.CRITICAL.getLevel());
     }
 

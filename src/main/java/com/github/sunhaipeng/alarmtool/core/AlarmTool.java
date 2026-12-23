@@ -260,11 +260,9 @@ public final class AlarmTool {
                                                              boolean printStack) {
         Map<String, String> data = new HashMap<>();
         data.put("exception_type", exception.getClass().getSimpleName());
-        if (Objects.isNull(alarmLevel)) {
-            data.put("alarm_level", AlarmLevel.LOW.getLevelWithDescription());
-        } else {
-            data.put("alarm_level", alarmLevel.getLevelWithDescription());
-        }
+        AlarmLevel level = Objects.isNull(alarmLevel) ? AlarmLevel.LOW : alarmLevel;
+        data.put("alarm_level", level.getLevelWithDescription());
+        data.put("alarm_level_code", String.valueOf(level.getLevel()));
         data.put("occurrence_time", LocalDateTime.now().format(TIME_FORMATTER));
         data.put("host_name", getHostname());
         data.put("error_info", exception.getMessage() != null ? exception.getMessage() : "null");
